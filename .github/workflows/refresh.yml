@@ -1,0 +1,47 @@
+name: Refresh
+
+# 자주 바뀌는 것(추천·멤버 영상, 오늘 방송통계)을 오라클 서버에서 30분마다 갱신한다. 경기·랭킹은 pipeline.yml이 한다.
+# Supabase pg_cron(staruniv supabase/schedule.sql)이 매시 13·43분과 하루 마감 23:57(KST)에 띄운다.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Pipeline과 겹쳐 돌지 않는다(둘 다 방송통계를 쓴다)
+concurrency:
+  group: ststat-main-pipeline
+  cancel-in-progress: false
+
+env:
+  SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+  SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+  YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+  STSTAT_ENV: production
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  refresh:
+    runs-on: ${{ fromJSON(vars.COLLECT_RUNNER || '["self-hosted", "oracle"]') }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/python
+      # 테스트와 점검을 통과해야 공유 DB에 쓴다. 그 뒤 작업은 하나가 실패해도 나머지를 한다
+      - run: bash scripts/test_once.sh
+      - id: ready
+        run: bash scripts/retry_job.sh healthcheck
+      - name: Sync broadcast stats
+        env:
+          ELOBOARD_OK: "false" # 지난달 확정은 경기 수집 결과를 아는 Pipeline이 한다
+          MONTHLY_SOURCE: ${{ vars.MONTHLY_SOURCE }}
+        run: bash scripts/retry_job.sh sync_synergy_daily
+      - name: Sync videos
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: bash scripts/retry_job.sh sync_videos
+      - name: Sync member videos
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        env:
+          # 멤버마다 최근 20개만 쓰므로 업로드 목록은 첫 쪽(50개)만 받는다
+          YOUTUBE_RECENT_PAGES: "1"
+        run: bash scripts/retry_job.sh sync_member_videos

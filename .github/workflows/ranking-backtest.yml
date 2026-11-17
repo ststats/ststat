@@ -1,0 +1,31 @@
+name: Ranking backtest
+
+# 티어랭킹·엔트리 승률 모델 되돌려 시험(scripts/ranking_backtest.py). DB를 읽기만 하고 줄마다 따로 돈다.
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: "돌릴 명령줄 인자들(JSON 배열). P = 승률 모델, A = 티어랭킹, G = EloBoard 공지 방식 재현"
+        default: '["--variant P", "--variant P --set LONG_TERM_SHARE=0", "--variant A", "--variant G --tune-from 2024-01-01"]'
+
+permissions:
+  contents: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        args: ${{ fromJSON(inputs.runs) }}
+    env:
+      SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      STSTAT_ENV: production
+      PYTHONUNBUFFERED: "1"
+      ARGS: ${{ matrix.args }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/python
+      - run: python scripts/ranking_backtest.py $ARGS

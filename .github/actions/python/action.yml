@@ -1,0 +1,22 @@
+name: Python
+description: 파이썬과 requirements 설치(모든 워크플로가 같이 쓴다). checkout 뒤에 부른다
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v6
+      with:
+        python-version: "3.12"
+        cache: ${{ runner.environment == 'github-hosted' && 'pip' || '' }}
+        cache-dependency-path: requirements*.txt
+    # 서버(self-hosted)에는 설치한 것이 남는다. requirements가 바뀔 때만 다시 설치한다
+    - shell: bash
+      run: |
+        root="$RUNNER_TOOL_CACHE/ststat-venv"
+        venv="$root/$( (python --version; cat requirements.txt requirements-dev.txt) | sha256sum | cut -c1-16)"
+        if [ ! -f "$venv/.ready" ]; then
+          rm -rf "$root"
+          python -m venv "$venv"
+          "$venv/bin/pip" install --disable-pip-version-check -q -r requirements.txt -r requirements-dev.txt
+          touch "$venv/.ready"
+        fi
+        echo "$venv/bin" >> "$GITHUB_PATH"
