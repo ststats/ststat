@@ -1,0 +1,55 @@
+name: Live server
+
+# 방송 상태·멤버 공지 수집(live/live_status.mjs)을 오라클 서버(self-hosted 러너, 라벨 oracle)에 배포한다.
+# 서버의 systemd 타이머(live/systemd)가 1분마다 한 번씩 돌린다. 테스트가 통과해야 배포한다.
+# 커밋을 하나로 두고 강제 푸시해서 paths 조건이 맞지 않으므로 main에 올릴 때마다 배포한다.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-server
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  deploy:
+    needs: test
+    runs-on: [self-hosted, oracle]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - name: 서버에 설치
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SOOP_CLIENT_ID: ${{ secrets.SOOP_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          app=/opt/ststat-live
+          sudo rm -rf "$app"
+          sudo install -d "$app/live" "$app/supabase/functions/_shared"
+          sudo install -m 755 "$(command -v node)" "$app/node"
+          sudo install -m 644 live/live_status.mjs "$app/live/"
+          sudo install -m 644 supabase/functions/_shared/*.mjs "$app/supabase/functions/_shared/"
+          printf 'SUPABASE_URL=%s\nSUPABASE_SERVICE_ROLE_KEY=%s\nSOOP_CLIENT_ID=%s\n' \
+            "$SUPABASE_URL" "$SUPABASE_SERVICE_ROLE_KEY" "$SOOP_CLIENT_ID" | sudo install -m 600 /dev/stdin /etc/ststat-live.env
+          sudo install -m 644 live/systemd/ststat-live.service live/systemd/ststat-live.timer /etc/systemd/system/
+          sudo systemctl daemon-reload
+          sudo systemctl enable --now ststat-live.timer
+      # 한 번 바로 돌려 본다(50초 안에 이미 돌았으면 skipped)
+      - name: 확인
+        run: |
+          sudo systemctl start ststat-live.service || true
+          sudo journalctl -u ststat-live.service -n 3 --no-pager -o cat
+          systemctl is-active ststat-live.timer
+          sudo systemctl is-failed --quiet ststat-live.service && exit 1 || true
